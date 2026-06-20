@@ -1,0 +1,74 @@
+{
+  "summary": "Comprehensive backend (pytest) + frontend (Playwright) e2e tests for AI API Gateway MVP. 19/19 backend tests passed. All required frontend flows verified: login, protected routes, overview, logs (with drawer), providers (5), aliases (4), api docs, settings, sign out.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Providers", "issues": ["Provider 'Unconfigured' status uses a green dot in front, which can be visually mistaken for a positive (configured/online) signal. Consider amber/gray dot for unconfigured."]}
+    ]
+  },
+  "test_report_links": [
+    "/app/backend/tests/backend_test.py",
+    "/app/test_reports/pytest/pytest_results.xml"
+  ],
+  "action_items": [
+    "Optional: change the dot color in front of 'Unconfigured' on the Providers page from green to amber/gray for clearer visual semantics."
+  ],
+  "critical_code_review_comments": [
+    "server.py uses deprecated @app.on_event('startup'/'shutdown'); FastAPI recommends a lifespan context manager. Not blocking, but will warn on newer FastAPI versions.",
+    "Rate limiter is in-memory only (single process). Acceptable for MVP but won't survive multi-worker / restart; PRD-acceptable.",
+    "providers.py: all_provider_status() is called twice in /api/admin/settings (once via list comprehension). Negligible cost but could be cached per request.",
+    "rate_limit.py reads RATE_LIMIT_PER_MINUTE from env on every call — fine but could be cached.",
+    "Provider error masks message but uses str(exc.__class__.__name__) — sufficient; no secret leakage observed in any tested path."
+  ],
+  "updated_files": [
+    "/app/backend/tests/backend_test.py (new)"
+  ],
+  "success_rate": {"backend": "100% (19/19)", "frontend": "100% (16/16 flows verified)"},
+  "test_credentials": "Admin password and gateway key loaded from /app/backend/.env via dotenv; matches /app/memory/test_credentials.md.",
+  "seed_data_creation": "No seed data created. Existing logs from smoke tests + chat-completions tests already populated request_logs (4 rows visible).",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "Backend tests live at /app/backend/tests/backend_test.py; run with `python -m pytest backend/tests/backend_test.py -v`. Pytest JUnit at /app/test_reports/pytest/pytest_results.xml. Provider keys remain intentionally blank — chat completions return JSON 503 provider_error. If a provider key is added later, the test test_returns_503_json must be relaxed.",
+  "verified_flows": {
+    "backend": [
+      "GET /api/health -> 200 {status:ok, service:ai-api-gateway}",
+      "GET /api/v1/models no auth -> 401 authentication_error JSON",
+      "GET /api/v1/models invalid key -> 401 authentication_error JSON",
+      "GET /api/v1/models valid key -> 200 with 4 aliases",
+      "POST /api/v1/chat/completions unknown alias -> 400 invalid_request_error",
+      "POST /api/v1/chat/completions empty messages -> 400 invalid_request_error",
+      "POST /api/v1/chat/completions 65 messages -> 413 invalid_request_error",
+      "POST /api/v1/chat/completions 24001 chars -> 413 invalid_request_error",
+      "POST /api/v1/chat/completions unconfigured -> 503 provider_error JSON (not 502, not HTML)",
+      "POST /api/v1/chat/completions stream:true -> 503 JSON (no 500)",
+      "POST /api/admin/login wrong password -> 401",
+      "POST /api/admin/login correct -> 200 access_token; GET /api/admin/me -> {role:admin}",
+      "All /api/admin/* require JWT (verified 6 endpoints returning 401 without auth)",
+      "GET /api/admin/usage -> shape ok (total/success/avg/fallback/by_alias)",
+      "GET /api/admin/logs -> masked gateway_key_id starts with gwk_; raw key never leaks",
+      "GET /api/admin/providers -> 5 providers, all configured:false, no api_key field",
+      "GET /api/admin/aliases -> 4 aliases with provider_model + fallback + enabled",
+      "GET /api/admin/settings -> rate_limit_per_minute=60, masked key starts with gw_liv****",
+      "Rate limit setting confirmed via admin/settings (avoided exhausting bucket)"
+    ],
+    "frontend": [
+      "/login renders with data-testid login-page",
+      "Dashboard root / without token redirects to /login",
+      "Invalid password shows inline login-error pill",
+      "Correct password stores gw_admin_token in localStorage and routes to /",
+      "Overview renders all 7 stat tiles + alias-breakdown",
+      "Nav: logs, providers, aliases, docs, settings all reachable via data-testid",
+      "Providers page renders all 5 cards with configured + active pills",
+      "Aliases page renders all 4 alias rows (cheap, coding-fast, reasoning, long-context)",
+      "Logs page renders filters + table; row click opens log-detail-overlay; close works",
+      "API Docs renders base url, auth header, models curl, chat curl, success, error, python; 7 copy buttons present",
+      "Settings shows masked key gw_liv****ROKM, no raw key in DOM",
+      "Sign out clears token and routes to /login"
+    ]
+  }
+}
