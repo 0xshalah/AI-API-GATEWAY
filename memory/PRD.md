@@ -43,6 +43,7 @@ User-confirmed design choices:
 
 ## What's been implemented (Jan 2026)
 
+### Iteration 1 (Initial MVP)
 - [x] FastAPI backend with all PRD endpoints
 - [x] Bearer gateway-key auth (default key generated, masked in logs)
 - [x] JWT admin auth (ADMIN_PASSWORD-based)
@@ -54,12 +55,23 @@ User-confirmed design choices:
 - [x] Mongo seeding of default aliases on startup
 - [x] Request logging with masked key id + token usage + fallback tracking
 - [x] React dashboard: Login + Overview + Logs (drawer + filters + pagination) + Providers + Aliases + API Docs + Settings
-- [x] DESIGN.md aesthetic: pure black canvas, Instrument Serif headlines, Geist Mono code wells with traffic-light dots, hairline borders, white-on-black primary CTA
-- [x] Smoke test script: 17/17 pass
-- [x] Pytest backend suite: 19/19 pass
-- [x] Frontend e2e: 16/16 flows verified
-- [x] README + .env.example + generated credentials in /app/memory/test_credentials.md
-- [x] Patched react-scripts dev-server config for webpack-dev-server 5 compatibility
+- [x] DESIGN.md aesthetic
+- [x] Smoke test 17/17, pytest 19/19, frontend e2e 16/16
+
+### Iteration 2 (Provider Key Management — Jan 2026)
+- [x] `KEY_ENCRYPTION_SECRET` env var + Fernet encryption (services/secrets_crypto.py)
+- [x] `provider_secrets` MongoDB collection storing only ciphertext + updated_at
+- [x] Key resolution order: db → env → unconfigured
+- [x] Endpoints: `GET /admin/provider-secrets/status`, `POST /admin/provider-secrets/{id}`, `DELETE /admin/provider-secrets/{id}`, `POST /admin/provider-secrets/{id}/test`
+- [x] `/admin/providers` now returns merged db+env state with masked_key, source, last_updated, last_test
+- [x] Frontend: ConfigureKeyModal with password-type input + eye toggle, Save / Test / Delete (2-click confirm)
+- [x] Settings page shows encryption_status pill
+- [x] API Docs has new "Configuring provider keys" section with KEY_ENCRYPTION_SECRET backup warning
+- [x] Safe boot when KEY_ENCRYPTION_SECRET missing: encryption-banner warning, save endpoints return 400 encryption_unavailable
+- [x] Raw key never returned from API, never in DOM/localStorage, never in MongoDB, never in supervisor logs
+- [x] Provider error messages scrub the api_key before being returned
+- [x] Test endpoint hits provider's /models for credential check (cheap, no token spend)
+- [x] Pytest 34/34 (19 regression + 15 new), frontend e2e 12/12, smoke 17/17
 
 ## Test results
 
