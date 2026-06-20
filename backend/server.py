@@ -35,7 +35,7 @@ from motor.motor_asyncio import AsyncIOMotorClient
 from pydantic import BaseModel, Field
 from starlette.middleware.cors import CORSMiddleware
 
-from aliases import DEFAULT_ALIASES, PROVIDERS
+from aliases import DEFAULT_ALIASES, PROVIDERS, get_provider_config_static
 from auth import (
     create_admin_token,
     gateway_key_dependency,
@@ -44,8 +44,21 @@ from auth import (
     require_admin,
     verify_admin_password,
 )
-from providers import ProviderError, all_provider_status, call_provider, provider_status
+from providers import (
+    ProviderError,
+    call_provider,
+    test_provider_credentials,
+)
 from rate_limit import rate_limiter
+from services.provider_secrets import (
+    delete_provider_secret,
+    list_provider_secret_status,
+    provider_secret_status,
+    record_test_result,
+    resolve_provider_key,
+    save_provider_secret,
+)
+from services.secrets_crypto import encryption_available
 
 # Logging --------------------------------------------------------------------
 logging.basicConfig(
@@ -253,10 +266,15 @@ async def chat_completions(
     fallback_used = False
     primary_error_msg: str | None = None
 
+    primary_api_key, primary_key_source = await resolve_provider_key(
+        db, primary_provider
+    )
+
     try:
         provider_resp, _ = await call_provider(
             primary_provider,
             primary_model,
+            primary_api_key,
             messages_json,
             payload.temperature,
             payload.max_tokens,
@@ -271,10 +289,12 @@ async def chat_completions(
             and fallback_model
             and fallback_provider_id != primary_provider
         ):
+            fb_api_key, _ = await resolve_provider_key(db, fallback_provider_id)
             try:
                 provider_resp, _ = await call_provider(
                     fallback_provider_id,
                     fallback_model,
+                    fb_api_key,
                     messages_json,
                     payload.temperature,
                     payload.max_tokens,
@@ -504,7 +524,122 @@ async def admin_logs(
 
 @api_router.get("/admin/providers")
 async def admin_providers(_=Depends(require_admin)):
-    return {"providers": all_provider_status()}
+    secret_statuses = await list_provider_secret_status(db)
+    by_id = {s["provider_id"]: s for s in secret_statuses}
+    out = []
+    for p in PROVIDERS:
+        sec = by_id.get(p["id"]) or {}
+        configured = bool(sec.get("configured"))
+        active = configured and p["adapter"] == "openai_compatible"
+        out.append({
+            "id": p["id"],
+            "name": p["name"],
+            "adapter": p["adapter"],
+            "env_var": p["env_var"],
+            "configured": configured,
+            "active": active,
+            "source": sec.get("source", "none"),
+            "masked_key": sec.get("masked_key", ""),
+            "last_updated": sec.get("last_updated"),
+            "last_test": sec.get("last_test"),
+        })
+    return {
+        "providers": out,
+        "encryption_available": encryption_available(),
+    }
+
+
+class ProviderSecretSaveRequest(BaseModel):
+    api_key: str
+
+
+@api_router.get("/admin/provider-secrets/status")
+async def admin_provider_secrets_status(_=Depends(require_admin)):
+    return {
+        "encryption_available": encryption_available(),
+        "providers": await list_provider_secret_status(db),
+    }
+
+
+@api_router.post("/admin/provider-secrets/{provider_id}")
+async def admin_save_provider_secret(
+    provider_id: str,
+    body: ProviderSecretSaveRequest,
+    _=Depends(require_admin),
+):
+    if not encryption_available():
+        raise HTTPException(
+            status_code=400,
+            detail=gw_error(
+                "Provider key encryption is not configured. Set KEY_ENCRYPTION_SECRET in backend/.env and restart.",
+                "invalid_request_error",
+                code="encryption_unavailable",
+            ),
+        )
+    try:
+        status_doc = await save_provider_secret(db, provider_id, body.api_key)
+    except ValueError as exc:
+        code = str(exc)
+        msg = {
+            "unknown_provider": "Unknown provider.",
+            "empty_key": "Provider key must not be empty.",
+        }.get(code, "Invalid request.")
+        raise HTTPException(
+            status_code=400,
+            detail=gw_error(msg, "invalid_request_error", code=code),
+        )
+    except RuntimeError:
+        raise HTTPException(
+            status_code=400,
+            detail=gw_error(
+                "Encryption is unavailable.",
+                "invalid_request_error",
+                code="encryption_unavailable",
+            ),
+        )
+    logger.info("Provider secret saved for '%s' (source=db)", provider_id)
+    return status_doc
+
+
+@api_router.delete("/admin/provider-secrets/{provider_id}")
+async def admin_delete_provider_secret(
+    provider_id: str, _=Depends(require_admin)
+):
+    try:
+        status_doc = await delete_provider_secret(db, provider_id)
+    except ValueError:
+        raise HTTPException(
+            status_code=400,
+            detail=gw_error(
+                "Unknown provider.",
+                "invalid_request_error",
+                code="unknown_provider",
+            ),
+        )
+    logger.info("Provider secret deleted for '%s'", provider_id)
+    return status_doc
+
+
+@api_router.post("/admin/provider-secrets/{provider_id}/test")
+async def admin_test_provider_secret(
+    provider_id: str, _=Depends(require_admin)
+):
+    cfg = get_provider_config_static(provider_id)
+    if not cfg:
+        raise HTTPException(
+            status_code=400,
+            detail=gw_error(
+                "Unknown provider.",
+                "invalid_request_error",
+                code="unknown_provider",
+            ),
+        )
+    api_key, source = await resolve_provider_key(db, provider_id)
+    if not api_key:
+        return {"ok": False, "source": "none", "message": "Provider is unconfigured."}
+    ok, msg = await test_provider_credentials(provider_id, api_key)
+    await record_test_result(db, provider_id, ok, msg)
+    return {"ok": ok, "source": source, "message": msg}
 
 
 @api_router.get("/admin/aliases")
@@ -515,6 +650,7 @@ async def admin_aliases(_=Depends(require_admin)):
 
 @api_router.get("/admin/settings")
 async def admin_settings(_=Depends(require_admin)):
+    secret_statuses = await list_provider_secret_status(db)
     return {
         "rate_limit_per_minute": int(os.environ.get("RATE_LIMIT_PER_MINUTE", "60")),
         "max_messages_per_request": int(
@@ -531,8 +667,9 @@ async def admin_settings(_=Depends(require_admin)):
             os.environ.get("DEFAULT_GATEWAY_KEY", "x")
         ),
         "providers_configured": [
-            p["id"] for p in all_provider_status() if p["configured"]
+            s["provider_id"] for s in secret_statuses if s["configured"]
         ],
+        "encryption_available": encryption_available(),
     }
 
 

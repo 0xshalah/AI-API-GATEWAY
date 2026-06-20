@@ -37,7 +37,11 @@ Generated credentials for local testing live in `/app/memory/test_credentials.md
 | GET | `/api/admin/me` | admin JWT | Verify admin session |
 | GET | `/api/admin/usage` | admin JWT | Aggregate usage stats |
 | GET | `/api/admin/logs` | admin JWT | Paginated request logs |
-| GET | `/api/admin/providers` | admin JWT | Provider configured/active status |
+| GET | `/api/admin/providers` | admin JWT | Provider configured/active status (merged: db + env) |
+| GET | `/api/admin/provider-secrets/status` | admin JWT | Masked provider-key state only |
+| POST | `/api/admin/provider-secrets/{provider}` | admin JWT | Save/update encrypted provider key |
+| DELETE | `/api/admin/provider-secrets/{provider}` | admin JWT | Remove dashboard-stored provider key |
+| POST | `/api/admin/provider-secrets/{provider}/test` | admin JWT | Verify the resolved key actually works |
 | GET | `/api/admin/aliases` | admin JWT | Model alias routing table |
 | GET | `/api/admin/settings` | admin JWT | Limits + masked default gateway key |
 
@@ -87,10 +91,25 @@ Default mapping is in `backend/aliases.py` and seeded into Mongo on first start.
 
 ## Adding provider keys
 
+There are two ways to give the gateway a provider API key. **Resolution order is dashboard-stored first, then `.env`.**
+
+### Option 1 — Dashboard (recommended)
+
+1. Set `KEY_ENCRYPTION_SECRET` in `backend/.env` (generate with `python -c "import secrets; print(secrets.token_urlsafe(48))"`) and restart the backend.
+2. Open the **Providers** page in the dashboard.
+3. Click **Configure key** on a provider card, paste the API key, save.
+4. The key is encrypted with Fernet (AES128-CBC + HMAC-SHA256) and stored in MongoDB under `provider_secrets`. Only the masked version (`sk-or****abcd`) is ever returned.
+
+> ⚠️ **Back up `KEY_ENCRYPTION_SECRET`**. If it is lost, all dashboard-stored provider keys are unrecoverable and must be re-entered.
+
+### Option 2 — backend/.env
+
 1. Edit `backend/.env`, set one or more of:
    `OPENROUTER_API_KEY`, `OPENAI_API_KEY`, `GROQ_API_KEY`, `GEMINI_API_KEY`.
 2. `sudo supervisorctl restart backend`.
-3. The dashboard's *Providers* page will flip the corresponding provider to **Configured**.
+3. The Providers page shows the provider as **Configured** with source `env`.
+
+Dashboard-stored keys override `.env` values for the same provider. Use `/api/admin/provider-secrets/{provider}` DELETE to drop the dashboard key and fall back to `.env`.
 
 Until at least one provider is configured the gateway is in **unconfigured-provider mode** — `/v1/chat/completions` returns `503 provider_error` JSON (the safe documented behavior).
 

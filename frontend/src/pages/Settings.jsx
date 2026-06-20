@@ -99,6 +99,42 @@ export default function Settings() {
               </div>
             </section>
 
+            <section className="mb-8">
+              <h2
+                className="serif mb-3"
+                style={{ color: "var(--ink)", fontSize: "26px", lineHeight: 1.1 }}
+              >
+                Provider key encryption
+              </h2>
+              <div className="gw-card p-5">
+                <div className="flex items-center justify-between mb-3">
+                  <span
+                    className="font-mono text-[11px]"
+                    style={{ color: "var(--ash)", letterSpacing: "0.06em" }}
+                  >
+                    KEY_ENCRYPTION_SECRET
+                  </span>
+                  <Pill
+                    variant={settings.encryption_available ? "success" : "warn"}
+                    dot
+                    testId="encryption-status"
+                  >
+                    {settings.encryption_available
+                      ? "configured"
+                      : "missing"}
+                  </Pill>
+                </div>
+                <p
+                  className="text-[13px]"
+                  style={{ color: "var(--body)" }}
+                >
+                  {settings.encryption_available
+                    ? "Dashboard-stored provider keys are encrypted at rest in MongoDB using a key derived from this secret. Back this value up — losing it means stored provider keys cannot be decrypted."
+                    : "Not set. Provider keys can only be configured via backend/.env until this is added and the backend is restarted."}
+                </p>
+              </div>
+            </section>
+
             <section>
               <h2
                 className="serif mb-3"

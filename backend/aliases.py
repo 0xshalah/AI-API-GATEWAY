@@ -45,6 +45,13 @@ DEFAULT_ALIASES = [
 ]
 
 
+def get_provider_config_static(provider_id: str) -> dict | None:
+    for p in PROVIDERS:
+        if p["id"] == provider_id:
+            return p
+    return None
+
+
 PROVIDERS = [
     {
         "id": "openrouter",
@@ -82,3 +89,4 @@ PROVIDERS = [
         "adapter": "anthropic_native",  # structure only; not active
     },
 ]
+

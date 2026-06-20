@@ -206,6 +206,73 @@ export default function ApiDocs() {
           />
         </section>
 
+        {/* provider keys */}
+        <section data-testid="docs-provider-keys">
+          <h2
+            className="serif mb-3"
+            style={{ color: "var(--ink)", fontSize: "28px", lineHeight: 1.1 }}
+          >
+            Configuring provider keys
+          </h2>
+          <p className="mb-4" style={{ color: "var(--body)" }}>
+            There are two ways to give the gateway a provider API key. The
+            resolution order is dashboard-stored first, then{" "}
+            <code className="font-mono">.env</code>.
+          </p>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="gw-card p-5">
+              <div
+                className="font-mono text-[11px] mb-2"
+                style={{
+                  color: "var(--ash)",
+                  letterSpacing: "0.06em",
+                  textTransform: "uppercase",
+                }}
+              >
+                Option 1 · Dashboard
+              </div>
+              <p style={{ color: "var(--body)" }} className="text-[13px]">
+                Open <span className="font-mono">Providers</span>, click{" "}
+                <span className="font-mono">Configure key</span>, paste the
+                API key. The gateway encrypts and stores it in MongoDB using{" "}
+                <span className="font-mono">KEY_ENCRYPTION_SECRET</span>.
+                Overrides any matching{" "}
+                <span className="font-mono">.env</span> value.
+              </p>
+            </div>
+            <div className="gw-card p-5">
+              <div
+                className="font-mono text-[11px] mb-2"
+                style={{
+                  color: "var(--ash)",
+                  letterSpacing: "0.06em",
+                  textTransform: "uppercase",
+                }}
+              >
+                Option 2 · backend/.env
+              </div>
+              <p style={{ color: "var(--body)" }} className="text-[13px]">
+                Set <span className="font-mono">OPENROUTER_API_KEY</span>{" "}
+                (and friends) in <span className="font-mono">backend/.env</span>{" "}
+                and restart. Used as the fallback when no dashboard key is set.
+              </p>
+            </div>
+          </div>
+          <div
+            className="gw-card p-4 mt-4 font-mono text-[12px]"
+            style={{
+              borderColor: "rgba(255,197,61,0.3)",
+              background: "rgba(255,197,61,0.04)",
+              color: "var(--accent-yellow)",
+            }}
+          >
+            ⚠ Back up{" "}
+            <span style={{ color: "var(--ink)" }}>KEY_ENCRYPTION_SECRET</span>.
+            If lost, dashboard-stored provider keys cannot be decrypted and you
+            will need to re-enter them.
+          </div>
+        </section>
+
         {/* streaming */}
         <section data-testid="docs-streaming">
           <h2

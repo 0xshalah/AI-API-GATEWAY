@@ -1,0 +1,76 @@
+{
+  "summary": "Provider Key Management (Iteration 2) verified end-to-end. 34/34 backend tests pass (15 new + 19 regression). All 12 frontend flows verified via Playwright. Smoke test 17/17 still passing.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/backend_test.py",
+    "/app/backend/tests/test_provider_secrets.py",
+    "/app/test_reports/pytest/pytest_results.xml"
+  ],
+  "action_items": [
+    "Optional: add an explicit pytest case that monkeypatches KEY_ENCRYPTION_SECRET out of the env to exercise the encryption_unavailable=400 branch on POST /api/admin/provider-secrets/{id}. The code path is reviewed and correct, but requires backend restart with a different env to exercise live (skipped to avoid disrupting the running service)."
+  ],
+  "critical_code_review_comments": [
+    "secrets_crypto.py derives the Fernet key from SHA-256(KEY_ENCRYPTION_SECRET). This is fine for MVP but cryptographically weaker than a proper KDF (HKDF/PBKDF2) — recommend documenting that the secret should already be high-entropy. Not a blocker.",
+    "provider_secrets.resolve_provider_key() reads db on every chat request. For high QPS, an LRU+TTL cache (or in-process memo invalidated on save/delete) would reduce mongo round-trips. Not a bug.",
+    "providers.call_provider scrubs the api_key from error messages via str.replace; if a provider ever URL-encodes the key in an error, the scrub would miss it. Defense-in-depth: also redact anything matching 'sk-[A-Za-z0-9_-]+'. Not observed leaking in tests.",
+    "server.py still uses deprecated @app.on_event() hooks (carried over from iter 1). FastAPI lifespan would be cleaner.",
+    "No rate limiting on POST /api/admin/provider-secrets/{id}/test — a malicious admin token holder could spam the provider's /models endpoint. Low priority since requires admin auth."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_provider_secrets.py (new)"
+  ],
+  "success_rate": {
+    "backend": "100% (34/34 pytest, 17/17 smoke)",
+    "frontend": "100% (12/12 flows: login, providers list, encryption banner state, configure modal, password/text toggle, save → mask, raw key not in DOM/storage, update modal current-masked-key, test connection result, delete 2-click confirm, settings encryption-status pill, docs-provider-keys)"
+  },
+  "test_credentials": "Loaded from /app/backend/.env via dotenv; matches /app/memory/test_credentials.md (ADMIN_PASSWORD, DEFAULT_GATEWAY_KEY).",
+  "seed_data_creation": "None. Tests use autouse cleanup fixture that deletes provider_secrets {provider_id:'openai'} before and after each test, so suite is idempotent. Verified mongo provider_secrets collection is empty after full run.",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "Backend tests now split into two files: /app/backend/tests/backend_test.py (19 regression) + /app/backend/tests/test_provider_secrets.py (15 iter-2 tests). Run together: `python -m pytest backend/tests/ -v --junitxml=/app/test_reports/pytest/pytest_results.xml`. Pytest fixtures clean up provider_secrets after each test so suite is safe to re-run. Frontend uses FAKE keys 'sk-test-1234567890ABCDEF', 'sk-proj-TESTKEY-12345-ABCDE', 'sk-test-fake' — provider /test endpoint actually hits OpenAI's /models and returns 401 → mapped to 'Provider rejected the key (401/403).' KEY_ENCRYPTION_SECRET is configured.",
+  "verified_flows": {
+    "backend": [
+      "GET /api/admin/providers (no auth) -> 401",
+      "GET /api/admin/providers (admin) -> 200 with 5 providers + encryption_available:true + required fields (id/name/adapter/env_var/configured/active/source/masked_key/last_updated/last_test). No api_key/raw_key field anywhere.",
+      "GET /api/admin/provider-secrets/status (no auth) -> 401; (admin) -> {encryption_available:true, providers:[...masked only...]}",
+      "POST /api/admin/provider-secrets/openai (no auth) -> 401",
+      "POST /api/admin/provider-secrets/unknown-provider -> 400 invalid_request_error / unknown_provider",
+      "POST /api/admin/provider-secrets/openai {api_key:''} -> 400 empty_key",
+      "POST /api/admin/provider-secrets/openai {api_key:'sk-test-1234567890ABCDEF'} -> 200 {source:'db', masked_key:'sk-t****CDEF', last_updated set, last_test:null}; raw key not in response",
+      "After save: GET /api/admin/providers reflects source:'db' + masked_key + last_updated",
+      "DELETE /api/admin/provider-secrets/openai (admin) -> 200; provider flips to source:'none', configured:false (env blank)",
+      "POST /api/admin/provider-secrets/openai/test unconfigured -> 200 {ok:false, source:'none', message:'Provider is unconfigured.'}",
+      "POST /api/admin/provider-secrets/openai/test with fake db key -> 200 {ok:false, source:'db', message:'Provider rejected the key (401/403).'}; raw key not in message; last_test attached to db entry",
+      "Resolution order: with no openrouter key and fake openai db key, chat-completions falls back to openai, gets 401, returns safe JSON 503 provider_error; raw key not in response body",
+      "MongoDB provider_secrets doc contains 'ciphertext' (string) only — no 'api_key', no 'raw_key'; base64 decode of ciphertext does NOT equal raw key (confirms real Fernet encryption)",
+      "request_logs scan: no document field contains the raw key after chat-completions call",
+      "Backend supervisor logs grep -F for raw key: zero hits",
+      "All 19 existing iter-1 endpoints still pass (health, models auth, chat validation 400/413, unconfigured 503, admin login/me, usage shape, logs masking, providers list, aliases list, settings + masked key)"
+    ],
+    "frontend": [
+      "Login with admin password lands on /",
+      "/providers renders 5 provider cards (openrouter/openai/groq/gemini/anthropic)",
+      "encryption-banner is hidden (encryption_available:true)",
+      "Unconfigured card shows 'Configure key' button (data-testid=provider-openai-configure)",
+      "Modal opens with configure-key-modal; contains input, toggle-visibility, save, test, close, delete testids",
+      "configure-key-toggle-visibility toggles input type password<->text",
+      "Save flow: typing 'sk-proj-TESTKEY-12345-ABCDE' + Save closes modal; card now shows source='db', masked='sk-p****BCDE'",
+      "Raw key NOT present anywhere in DOM, localStorage, or sessionStorage",
+      "Button label changes to 'Update key' after save",
+      "Reopen modal shows current-masked-key='sk-p****BCDE'",
+      "Test connection click -> configure-key-test-result shows '✕ Provider rejected the key (401/403).' (live call to OpenAI /models with fake key)",
+      "Delete flow: configure-key-delete -> configure-key-delete-confirm appears -> confirm closes modal; card flips back to source='none'",
+      "/settings shows encryption-status pill = 'configured'",
+      "/docs shows docs-provider-keys section explaining the 2 methods + mentions KEY_ENCRYPTION_SECRET"
+    ]
+  },
+  "rca of the issue": "N/A — no defects found this iteration. All acceptance criteria from the review request satisfied."
+}

@@ -2,16 +2,21 @@ import React, { useEffect, useState } from "react";
 import { adminClient } from "@/lib/api";
 import PageHeader from "@/components/PageHeader";
 import Pill from "@/components/Pill";
+import ConfigureKeyModal from "@/components/ConfigureKeyModal";
+import { formatTime } from "@/lib/format";
 
 export default function Providers() {
   const [providers, setProviders] = useState([]);
+  const [encryptionAvailable, setEncryptionAvailable] = useState(true);
   const [loading, setLoading] = useState(true);
+  const [selected, setSelected] = useState(null);
 
   const load = async () => {
     setLoading(true);
     try {
       const { data } = await adminClient.get("/admin/providers");
       setProviders(data.providers || []);
+      setEncryptionAvailable(data.encryption_available !== false);
     } finally {
       setLoading(false);
     }
@@ -26,7 +31,7 @@ export default function Providers() {
       <PageHeader
         eyebrow="Providers"
         title="Provider status"
-        subtitle="Each provider's API key lives only in backend/.env. Add a key and restart the backend to flip a provider from unconfigured to configured."
+        subtitle="Configure each provider's API key from the dashboard or backend/.env. Dashboard-stored keys are encrypted at rest and override .env values."
         actions={
           <button
             onClick={load}
@@ -39,6 +44,30 @@ export default function Providers() {
       />
 
       <div className="px-10 py-8 max-w-[1200px]">
+        {!encryptionAvailable && (
+          <div
+            className="gw-card p-4 mb-6 flex items-center gap-3"
+            style={{
+              borderColor: "rgba(255,197,61,0.3)",
+              background: "rgba(255,197,61,0.04)",
+            }}
+            data-testid="encryption-banner"
+          >
+            <Pill variant="warn" dot>
+              warning
+            </Pill>
+            <div className="text-[13px]" style={{ color: "var(--body)" }}>
+              <span className="font-mono" style={{ color: "var(--ink)" }}>
+                KEY_ENCRYPTION_SECRET
+              </span>{" "}
+              is not set in <span className="font-mono">backend/.env</span>.
+              Saving provider keys from the dashboard is disabled until this
+              is configured. Existing keys from{" "}
+              <span className="font-mono">.env</span> still work.
+            </div>
+          </div>
+        )}
+
         {loading && (
           <div className="font-mono text-[13px]" style={{ color: "var(--ash)" }}>
             Loading…
@@ -90,7 +119,7 @@ export default function Providers() {
                 </div>
               </div>
 
-              <div className="font-mono text-[12px] space-y-1.5">
+              <div className="font-mono text-[12px] space-y-1.5 mb-4">
                 <div className="flex justify-between">
                   <span style={{ color: "var(--ash)" }}>provider id</span>
                   <span style={{ color: "var(--body)" }}>{p.id}</span>
@@ -100,38 +129,78 @@ export default function Providers() {
                   <span style={{ color: "var(--body)" }}>{p.env_var}</span>
                 </div>
                 <div className="flex justify-between">
-                  <span style={{ color: "var(--ash)" }}>key status</span>
+                  <span style={{ color: "var(--ash)" }}>key source</span>
                   <span
                     style={{
-                      color: p.configured
-                        ? "var(--accent-green)"
-                        : "var(--mute)",
+                      color:
+                        p.source === "db"
+                          ? "var(--accent-green)"
+                          : p.source === "env"
+                            ? "var(--accent-blue)"
+                            : "var(--mute)",
                     }}
+                    data-testid={`provider-${p.id}-source`}
                   >
-                    {p.configured ? "present" : "blank"}
+                    {p.source}
                   </span>
                 </div>
+                {p.masked_key && (
+                  <div className="flex justify-between">
+                    <span style={{ color: "var(--ash)" }}>masked key</span>
+                    <span
+                      style={{ color: "var(--ink)" }}
+                      data-testid={`provider-${p.id}-masked`}
+                    >
+                      {p.masked_key}
+                    </span>
+                  </div>
+                )}
+                {p.last_updated && (
+                  <div className="flex justify-between">
+                    <span style={{ color: "var(--ash)" }}>last updated</span>
+                    <span style={{ color: "var(--body)" }}>
+                      {formatTime(p.last_updated)}
+                    </span>
+                  </div>
+                )}
+                {p.last_test && (
+                  <div className="flex justify-between">
+                    <span style={{ color: "var(--ash)" }}>last test</span>
+                    <span
+                      style={{
+                        color: p.last_test.ok
+                          ? "var(--accent-green)"
+                          : "var(--accent-red)",
+                      }}
+                      data-testid={`provider-${p.id}-last-test`}
+                    >
+                      {p.last_test.ok ? "✓ ok" : `✕ ${p.last_test.message}`}
+                    </span>
+                  </div>
+                )}
               </div>
 
-              {!p.configured && (
-                <div
-                  className="mt-4 p-3 rounded-[8px] font-mono text-[11px]"
-                  style={{
-                    background: "var(--surface-deep)",
-                    border: "1px solid var(--hairline)",
-                    color: "var(--charcoal)",
-                  }}
-                >
-                  Add{" "}
-                  <span style={{ color: "var(--ink)" }}>{p.env_var}=...</span> to{" "}
-                  <span style={{ color: "var(--ink)" }}>backend/.env</span> then
-                  restart the backend.
-                </div>
-              )}
+              <button
+                onClick={() =>
+                  setSelected({ ...p, encryption_available: encryptionAvailable })
+                }
+                className="gw-btn-ghost w-full"
+                data-testid={`provider-${p.id}-configure`}
+              >
+                {p.configured ? "Update key" : "Configure key"}
+              </button>
             </div>
           ))}
         </div>
       </div>
+
+      {selected && (
+        <ConfigureKeyModal
+          provider={selected}
+          onClose={() => setSelected(null)}
+          onSaved={load}
+        />
+      )}
     </div>
   );
 }

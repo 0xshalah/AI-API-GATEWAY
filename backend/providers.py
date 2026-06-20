@@ -3,6 +3,9 @@
 For MVP we support an OpenAI-compatible adapter that works for OpenAI,
 OpenRouter, Groq, and Gemini's OpenAI-compatible endpoint. The Anthropic
 native adapter exists as a structure stub only and is not active in MVP.
+
+API keys are now resolved by the caller (services.provider_secrets) so this
+module never reads env directly — it just consumes a key string.
 """
 from __future__ import annotations
 
@@ -12,40 +15,11 @@ from typing import Any
 
 import httpx
 
-from aliases import PROVIDERS
+from aliases import PROVIDERS, get_provider_config_static
 
 
 def get_provider_config(provider_id: str) -> dict | None:
-    for p in PROVIDERS:
-        if p["id"] == provider_id:
-            return p
-    return None
-
-
-def provider_status(provider_id: str) -> dict:
-    cfg = get_provider_config(provider_id)
-    if not cfg:
-        return {
-            "id": provider_id,
-            "name": provider_id,
-            "configured": False,
-            "active": False,
-            "adapter": "unknown",
-            "env_var": None,
-        }
-    key = os.environ.get(cfg["env_var"], "").strip()
-    return {
-        "id": cfg["id"],
-        "name": cfg["name"],
-        "configured": bool(key),
-        "active": bool(key) and cfg["adapter"] == "openai_compatible",
-        "adapter": cfg["adapter"],
-        "env_var": cfg["env_var"],
-    }
-
-
-def all_provider_status() -> list[dict]:
-    return [provider_status(p["id"]) for p in PROVIDERS]
+    return get_provider_config_static(provider_id)
 
 
 class ProviderError(Exception):
@@ -59,15 +33,13 @@ class ProviderError(Exception):
 async def call_provider(
     provider_id: str,
     provider_model: str,
+    api_key: str | None,
     messages: list[dict],
     temperature: float | None,
     max_tokens: int | None,
     timeout_seconds: int,
 ) -> tuple[dict, int]:
-    """Call provider chat completions. Returns (response_json, latency_ms).
-
-    Raises ProviderError on any failure (network, http 4xx/5xx, unconfigured).
-    """
+    """Call provider chat completions. Returns (response_json, latency_ms)."""
     cfg = get_provider_config(provider_id)
     if not cfg:
         raise ProviderError(
@@ -81,7 +53,6 @@ async def call_provider(
             code="adapter_not_implemented",
             retryable=False,
         )
-    api_key = os.environ.get(cfg["env_var"], "").strip()
     if not api_key:
         raise ProviderError(
             f"Provider '{provider_id}' is not configured.",
@@ -94,7 +65,6 @@ async def call_provider(
         "Authorization": f"Bearer {api_key}",
         "Content-Type": "application/json",
     }
-    # OpenRouter requires HTTP-Referer/X-Title (recommended)
     if provider_id == "openrouter":
         headers["HTTP-Referer"] = os.environ.get(
             "OPENROUTER_REFERER", "https://ai-api-gateway.local"
@@ -128,7 +98,6 @@ async def call_provider(
     latency_ms = int((time.perf_counter() - start) * 1000)
 
     if resp.status_code >= 400:
-        # Try to extract a safe message but never leak provider secrets/HTML.
         try:
             data = resp.json()
             msg = (
@@ -138,6 +107,8 @@ async def call_provider(
             ) or f"Provider returned HTTP {resp.status_code}."
         except Exception:
             msg = f"Provider returned HTTP {resp.status_code}."
+        # Sanitize — never echo back our api_key even if a provider includes it.
+        msg = _scrub(msg, api_key)
         retryable = resp.status_code >= 500 or resp.status_code == 429
         raise ProviderError(msg, code=f"http_{resp.status_code}", retryable=retryable)
 
@@ -149,3 +120,50 @@ async def call_provider(
             code="provider_bad_response",
             retryable=True,
         )
+
+
+def _scrub(text: str, secret: str | None) -> str:
+    if not text or not secret:
+        return text
+    return text.replace(secret, "[REDACTED]")
+
+
+async def test_provider_credentials(
+    provider_id: str, api_key: str, timeout_seconds: int = 15
+) -> tuple[bool, str]:
+    """Lightweight credential check.
+
+    For openai-compatible providers we GET /models — cheap and tells us if the
+    key is accepted without spending tokens. Returns (ok, sanitized_message).
+    """
+    cfg = get_provider_config(provider_id)
+    if not cfg:
+        return False, "Unknown provider."
+    if cfg["adapter"] != "openai_compatible":
+        return False, "Test not implemented for this adapter."
+    if not api_key:
+        return False, "No key provided."
+
+    url = f"{cfg['base_url'].rstrip('/')}/models"
+    headers = {"Authorization": f"Bearer {api_key}"}
+    if provider_id == "openrouter":
+        headers["HTTP-Referer"] = os.environ.get(
+            "OPENROUTER_REFERER", "https://ai-api-gateway.local"
+        )
+        headers["X-Title"] = os.environ.get("OPENROUTER_TITLE", "AI API Gateway")
+
+    try:
+        async with httpx.AsyncClient(timeout=timeout_seconds) as client:
+            resp = await client.get(url, headers=headers)
+    except httpx.TimeoutException:
+        return False, "Provider timed out."
+    except httpx.HTTPError as exc:
+        return False, f"Connection failed: {exc.__class__.__name__}"
+
+    if resp.status_code == 200:
+        return True, "OK"
+    if resp.status_code in (401, 403):
+        return False, "Provider rejected the key (401/403)."
+    if resp.status_code == 429:
+        return False, "Rate limited (429) but key reached provider."
+    return False, f"Provider returned HTTP {resp.status_code}."
